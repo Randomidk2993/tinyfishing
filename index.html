@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Tiny Fishing</title>
+
+<style>
+body {
+  margin: 0;
+  background: #000;
+  overflow: hidden;
+}
+canvas {
+  display: block;
+  margin: auto;
+}
+</style>
+
+<!-- Firebase SDKs -->
+<!-- Make sure these versions (8.2.1) are compatible with your project -->
+<script src="https://www.gstatic.com/firebasejs/8.2.1/firebase-app.js"></script>
+<script src="https://www.gstatic.com/firebasejs/8.2.1/firebase-auth.js"></script>      <!-- For User Authentication -->
+<script src="https://www.gstatic.com/firebasejs/8.2.1/firebase-firestore.js"></script> <!-- For Firestore Database -->
+
+<!-- Game scripts -->
+<script src="https://72682389-756457502729861133.preview.editmysite.com/uploads/b/11886820-896015480911618794/files/gamesnacks.js"></script>
+
+</head>
+
+<body>
+
+<div id="gm4html5_div_id" style="position:absolute;">
+  <canvas id="canvas" width="987" height="931">
+    Your browser doesn't support HTML5 canvas.
+  </canvas>
+</div>
+
+<!-- Main game file -->
+<script src="https://72682389-756457502729861133.preview.editmysite.com/uploads/b/11886820-896015480911618794/files/html5/tf.js"></script>
+
+<script>
+    // --- Firebase Configuration ---
+    // IMPORTANT: Replace the placeholder values with your actual Firebase project configuration!
+    const firebaseConfig = {
+        apiKey: "AIzaSyB4zfjmusv3sT97-h_oZD-w1sRfUAUcp58", // Get this from your Firebase Project Settings -> General
+        authDomain: "testv2-44e3f.firebaseapp.com", // e.g., "testv2-44e3f.firebaseapp.com"
+        projectId: "testv2-44e3f", // From your project context
+        storageBucket: "testv2-44e3f.firebasestorage.app", // e.g., "testv2-44e3f.appspot.com"
+        messagingSenderId: "141806424012", // Get this from your Firebase Project Settings -> General
+        appId: "1:141806424012:web:9523a6691e27e5daafd769" // Get this from your Firebase Project Settings -> General
+    };
+
+    // Initialize Firebase
+    firebase.initializeApp(firebaseConfig);
+
+    const db = firebase.firestore(); // Get a reference to Firestore
+    const auth = firebase.auth();   // Get a reference to Firebase Authentication
+    let currentUser = null;         // Variable to store the authenticated user
+
+    const GAME_SAVE_KEY = "tinyFishingSave"; // The key your game uses for saving in localStorage
+
+    // --- Firebase Firestore Save/Load Functions ---
+
+    /**
+     * Saves the game data string to Firestore for the current user.
+     * @param {string} uid The user's unique ID.
+     * @param {string} data The game state as a JSON string.
+     */
+    async function saveGameDataToFirestore(uid, data) {
+        if (!uid) {
+            console.error("No user ID available to save data to Firestore. Ensure user is authenticated.");
+            return;
+        }
+        try {
+            // Store the entire game state string under the user's document
+            await db.collection('users').doc(uid).set({
+                gameData: data, // Save the JSON string
+                lastSaved: firebase.firestore.FieldValue.serverTimestamp() // Add a timestamp
+            }, { merge: true }); // Use merge: true to avoid overwriting other potential user data
+            console.log("Game data saved to Firestore for user:", uid);
+        } catch (error) {
+            console.error("Error saving game data to Firestore:", error);
+        }
+    }
+
+    /**
+     * Loads the game data string from Firestore for the current user.
+     * @param {string} uid The user's unique ID.
+     * @returns {Promise<string|null>} The game state as a JSON string, or null if not found.
+     */
+    async function loadGameDataFromFirestore(uid) {
+        if (!uid) {
+            console.error("No user ID available to load data from Firestore. Ensure user is authenticated.");
+            return null;
+        }
+        try {
+            const doc = await db.collection('users').doc(uid).get();
+            if (doc.exists && doc.data().gameData) {
+                const data = doc.data().gameData;
+                console.log("Game data loaded from Firestore for user:", uid);
+                return data; // Returns the game state JSON string
+            } else {
+                console.log("No game data found in Firestore for user:", uid);
+                return null;
+            }
+        } catch (error) {
+            console.error("Error loading game data from Firestore:", error);
+            return null;
+        }
+    }
+
+    // --- Firebase Authentication ---
+    // This listens for when a user signs in or out.
+    // We'll use anonymous authentication for simplicity, but you could expand this.
+    auth.onAuthStateChanged(async (user) => {
+        if (user) {
+            currentUser = user;
+            console.log("User signed in with ID:", currentUser.uid);
+
+            // Once a user is authenticated, attempt to load their data from Firestore.
+            // If data is found, we'll put it into localStorage so the game can read it.
+            const firestoreData = await loadGameDataFromFirestore(currentUser.uid);
+            if (firestoreData) {
+                // IMPORTANT: The game expects data from localStorage. So, we load from Firestore
+                // and then populate localStorage with that data.
+                localStorage.setItem(GAME_SAVE_KEY, firestoreData);
+                console.log("localStorage updated with data from Firestore.");
+                // If your game has a specific function to trigger a 'reload' or 'apply save data',
+                // you would call it here. For now, we rely on the game reading localStorage on init.
+            } else {
+                console.log("No game data found in Firestore for this user. Continuing with existing localStorage data or a new game.");
+                // If no Firestore data, the game will either load from existing local storage
+                // or start a new game, which will then be saved to Firestore.
+            }
+        } else {
+            currentUser = null;
+            console.log("No user signed in.");
+            // Optionally, you might want to clear localStorage here if no user is signed in
+            // to ensure guest data isn't mistakenly saved or loaded with a real user later.
+            // localStorage.removeItem(GAME_SAVE_KEY);
+        }
+    });
+
+    // Sign in anonymously. This creates a temporary user account.
+    // For a real game, you might want persistent user accounts (e.g., email/password, Google Sign-In)
+    // so players can resume their game on different devices.
+    auth.signInAnonymously().catch((error) => {
+        console.error("Anonymous sign-in failed:", error);
+        // Handle errors during sign-in, e.g., inform the user
+    });
+
+    // --- Custom localStorage Override for Firebase Integration ---
+    // This section intercepts the game's calls to localStorage.setItem.
+    // It's placed here to ensure it runs after the game's initial localStorage overrides.
+    (function() {
+        const originalSetItem = Storage.prototype.setItem;
+
+        Storage.prototype.setItem = function(key, value) {
+            // If the game is trying to save its main data key AND a user is authenticated,
+            // also push this data to Firestore.
+            if (key === GAME_SAVE_KEY && currentUser && currentUser.uid) {
+                // Save to Firestore asynchronously. This doesn't block the game.
+                saveGameDataToFirestore(currentUser.uid, value);
+                console.log("Game save data detected and pushed to Firestore.");
+            }
+            // Always call the original (or game-defined) setItem to keep local storage consistent.
+            // The game will continue to read from localStorage.
+            originalSetItem.call(this, key, value);
+        };
+
+        // We don't need to explicitly override getItem here for Firestore.
+        // The strategy is:
+        // 1. On user authentication, load from Firestore.
+        // 2. Put that Firestore data INTO localStorage.
+        // 3. The game's existing getItem logic will then read from localStorage as it always does.
+        // This keeps the game's read operations synchronous.
+    })();
+
+
+    // --- Original GameMaker Init Script ---
+    // This remains unchanged, ensure it runs AFTER all Firebase setup.
+    window.onload = function () {
+        if (!window.AudioContext && !window.webkitAudioContext) {
+            window.g_WebAudioContext = {};
+        }
+
+        GameMaker_Init();
+
+        if (!window.AudioContext && !window.webkitAudioContext) {
+            window.g_WebAudioContext = null;
+        }
+    };
+</script>
+
+</body>
+</html>
